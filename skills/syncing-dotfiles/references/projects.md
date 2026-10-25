@@ -15,6 +15,10 @@ Each machine has its own `~/.config/dotfiles-sync/projects`, which never syncs. 
 
 A project is known by its folder name, so `C:\Users\me\Documents\GitHub\foo` on one machine and `~/dev/foo` on another are the same project. Ask the person for the folders on each machine and write the file there; the folder names must match across machines. When two listed projects share a name, only the first one syncs, and the hook says so at each run. A clone renamed on one machine is a different project.
 
+## Rename a project
+
+Rename the folder on one machine and sync there: the hook adds the project's files under the new name. On each other machine, sync before renaming the clone, so that the old name receives the latest files, then rename and sync again. A machine that renames its clone before pulling the new name sends its own copy of every file under that name, and the hook reports a conflict on each file both copies hold, since two ciphertexts of the same path never merge. Once every machine has renamed its clone, drop the old name as described below.
+
 ## What syncs
 
 At any depth in the project, and only when the project's Git does not track the file: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json`, every file under `.claude/skills/`, `.claude/agents/`, `.claude/commands/`, `.claude/hooks/`, `.claude/rules/`, `.claude/output-styles/`, and in `.vscode/` the files `settings.json`, `launch.json`, `tasks.json`, `extensions.json`, and `*.code-snippets`. Nothing under `node_modules/` syncs, nor `.env` or `credentials.json` files. A tracked file travels with the project's own Git, so the hook leaves it alone.

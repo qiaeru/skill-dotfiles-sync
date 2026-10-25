@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - The conflict message names the first file in conflict.
+- The skill explains how to rename a project folder on every machine without raising a conflict on each of its files.
 
 ## [1.3.1] - 2026-10-23
 
