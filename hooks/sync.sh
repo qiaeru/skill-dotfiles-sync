@@ -842,7 +842,7 @@ if [ -n "$home_apply" ]; then
   if [ ${#targets[@]} -gt 0 ]; then
     pulled=$(chezmoi status --include=files,remove "${targets[@]}" 2>/dev/null | wc -l)
     if ! chezmoi apply --force --no-tty "${targets[@]}"; then
-      say "could not apply the pulled files; run 'chezmoi apply -v ${targets[*]}' to see why"
+      say "could not apply the pulled files; run 'chezmoi apply --dry-run -v ${targets[*]}' to see why"
       has_line . "$pending" || printf '.\n' >>"$pending_file"
       exit 0
     fi
@@ -860,7 +860,8 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
     has_line "$rel" "$pending" || has_line "$rel" "$rm_trees"; then
     n=$(cz status --include=files,remove 2>/dev/null | wc -l)
     cz apply --force --no-tty || {
-      say "could not apply the pulled files to $tdest; run 'chezmoi apply -v' there to see why"
+      # A plain chezmoi apply, wherever it runs, applies the home source.
+      say "could not apply the pulled files to $tdest; run 'chezmoi --source \"$tsrc\" --destination \"$tdest\" apply --dry-run -v' to see why"
       still_pending+=$rel$'\n'
       continue
     }
