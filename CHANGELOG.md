@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-10-25
+
 ### Fixed
 
 - Resolving a conflict no longer loses the other edits this machine had already committed. The realignment on the remote dropped them, and the next sync set those files back to the remote version; the skill now adds them back before syncing.
