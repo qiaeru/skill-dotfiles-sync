@@ -260,8 +260,8 @@ sync >/dev/null
 check ".chezmoiignore keeps a file out without blocking the others" \
   '! chezmoi managed | grep -Eq "private|attributes" && chezmoi managed | grep -q public'
 
-# Conflict: both machines edit the same file before syncing, and A also
-# changes files B never touched.
+# Conflict: both machines edit the same file before syncing, A also changes
+# files B never touched, and B's conflicting commit holds an edit of its own.
 echo '{"model":"A"}' >.claude/settings.json
 echo '# from A' >.claude/CLAUDE.md
 mkdir -p .claude/skills/from-a
@@ -269,22 +269,26 @@ echo 'a' >.claude/skills/from-a/SKILL.md
 sync >/dev/null
 on B
 echo '{"model":"B"}' >.claude/settings.json
+echo 'agent from B' >.claude/agents/review.md
 out=$(sync)
 check "a conflict is reported as JSON only" '[ "$(printf "%s" "$out" | head -c 1)" = "{" ] && grep -q "two machines" <<<"$out"'
 check "a conflict overwrites nothing" '[ "$(cat .claude/settings.json)" = "{\"model\":\"B\"}" ]'
 check "a conflict leaves no rebase in progress" '[ ! -d "$(src)/.git/rebase-merge" ] && [ ! -d "$(src)/.git/rebase-apply" ]'
 
-# The resolution the skill documents: merge by hand, realign, sync.
+# The resolution the skill documents: merge by hand, realign, add back what
+# only B changed (the reset would revert it), sync.
 git -C "$(src)" fetch -q
 echo '{"model":"merged"}' >.claude/settings.json
 git -C "$(src)" reset -q --hard origin/main
+chezmoi add --encrypt .claude/agents/review.md
 sync >/dev/null
-check "B's other changes survive the realignment" '[ -f .claude/agents/review.md ]'
+check "B's other changes survive the realignment" '[ "$(cat .claude/agents/review.md)" = "agent from B" ]'
 check "A's other changes reach B after the realignment" \
   '[ "$(cat .claude/CLAUDE.md)" = "# from A" ] && [ -f .claude/skills/from-a/SKILL.md ]'
 on A
 sync >/dev/null
 check "the merged version reaches A" '[ "$(cat .claude/settings.json)" = "{\"model\":\"merged\"}" ]'
+check "B's edit from the dropped commit reaches A" '[ "$(cat .claude/agents/review.md)" = "agent from B" ]'
 check "A's other changes survive B's realignment" \
   '[ "$(cat .claude/CLAUDE.md)" = "# from A" ] && [ -f .claude/skills/from-a/SKILL.md ]'
 

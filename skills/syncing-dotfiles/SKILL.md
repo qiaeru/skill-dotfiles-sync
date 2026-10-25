@@ -115,17 +115,19 @@ Once the repo is cloned, the next sync settles every file that exists both here 
 
 The hook reports "the same file changed on two machines" when both sides edited a file between two syncs. Git cannot merge ciphertext, so the sync stops before applying anything and repeats the message at each session until the conflict is resolved. Nothing is overwritten meanwhile.
 
-1. List the files changed on both sides:
+1. List the files changed on both sides, and those changed only here, which step 3 needs:
 
    ```bash
    src=$(chezmoi source-path); git -C "$src" fetch -q
-   comm -12 <(git -C "$src" diff --name-only origin/main...HEAD | sort) \
-            <(git -C "$src" diff --name-only HEAD...origin/main | sort)
+   ours=$(git -C "$src" diff --name-only origin/main...HEAD | sort)
+   theirs=$(git -C "$src" diff --name-only HEAD...origin/main | sort)
+   echo "both:"; comm -12 <(echo "$ours") <(echo "$theirs")
+   echo "only here:"; comm -23 <(echo "$ours") <(echo "$theirs")
    ```
 
-2. For each one, compare the remote version (`git -C "$src" show origin/main:<path> | chezmoi decrypt`) with the local file it maps to (`chezmoi target-path "$src/<path>"`; under `.dotfiles-sync/projects/<name>/`, `.dotfiles-sync/vscode/`, or `.dotfiles-sync/gh/`, the same relative path inside that project or app folder, with `dot_` read as `.` and `encrypted_` and `.age` dropped). Show the person the difference and merge with them; for JSON, a union of the keys usually works, and for `known_hosts` a sorted union of the lines. Write the result to the local file. `.chezmoiremove` needs nothing, and `.chezmoiignore` is plain text: keep its merged lines for step 3.
-3. Realign on the remote: `git -C "$src" reset --hard origin/main`. The reset drops the local sync commits and leaves the home folder alone. Before syncing, put back what it dropped from the repo and the sync cannot find on its own: the merged `.chezmoiignore`, written to the source repo, and any file added by hand since the last successful sync (`chezmoi add --encrypt <path>`).
-4. Sync: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/sync.sh"`. It sends the merged file and the other local edits, and applies the other machine's changes. A file deleted on this machine since the last successful sync comes back: tell the person, and delete it again.
+2. For each file changed on both sides, compare the remote version (`git -C "$src" show origin/main:<path> | chezmoi decrypt`; in Git Bash, prefix that one command with `MSYS_NO_PATHCONV=1`, which stops Git Bash from rewriting `origin/main:<path>` into a Windows path, and never export it, since chezmoi and the hook would then get `C:/c/...` paths) with the local file it maps to (`chezmoi target-path "$src/<path>"`; under `.dotfiles-sync/projects/<name>/`, `.dotfiles-sync/vscode/`, or `.dotfiles-sync/gh/`, the same relative path inside that project or app folder, with `dot_` read as `.` and `encrypted_` and `.age` dropped). Show the person the difference and merge with them; for JSON, a union of the keys usually works, and for `known_hosts` a sorted union of the lines. Write the result to the local file. `.chezmoiremove` needs nothing, and `.chezmoiignore` is plain text: keep its merged lines for step 3.
+3. Realign on the remote: `git -C "$src" reset --hard origin/main`. The reset drops the local sync commits and leaves the home folder alone, but the next sync takes the files of those commits for unchanged here and sets them back to the remote version. Before syncing, add back each file of the "only here" list, a file added by hand since the last successful sync included: `chezmoi add --encrypt <target>`, with the tree's `--source` and `--destination` before `add` for a project, VS Code, or gh file. Skip `.chezmoiremove`, `.chezmoiignore`, and the paths whose target no longer exists. Then write the merged `.chezmoiignore` to the source repo.
+4. Sync: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/sync.sh"`. It sends the merged file and the files added back, and applies the other machine's changes. A file deleted on this machine since the last successful sync comes back: tell the person, and delete it again.
 
 ## Keep a file out of the sync
 
