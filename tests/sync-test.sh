@@ -272,6 +272,7 @@ echo '{"model":"B"}' >.claude/settings.json
 echo 'agent from B' >.claude/agents/review.md
 out=$(sync)
 check "a conflict is reported as JSON only" '[ "$(printf "%s" "$out" | head -c 1)" = "{" ] && grep -q "two machines" <<<"$out"'
+check "a conflict names a file" 'grep -q "such as .claude/settings.json;" <<<"$out"'
 check "a conflict overwrites nothing" '[ "$(cat .claude/settings.json)" = "{\"model\":\"B\"}" ]'
 check "a conflict leaves no rebase in progress" '[ ! -d "$(src)/.git/rebase-merge" ] && [ ! -d "$(src)/.git/rebase-apply" ]'
 

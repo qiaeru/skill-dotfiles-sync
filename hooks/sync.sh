@@ -791,8 +791,14 @@ if [ -n "$pre" ] && [ "$applied" != "$pre" ]; then
 fi
 if ! err=$(LC_ALL=C git -C "$src" pull -q --rebase 2>&1 >/dev/null); then
   if [ -d "$src/.git/rebase-merge" ] || [ -d "$src/.git/rebase-apply" ]; then
+    # The first conflicting path, as a target: projects/<name>/..., vscode/...,
+    # or gh/... for a tree.
+    p=$(git -C "$src" diff --name-only --diff-filter=U 2>/dev/null)
+    p=${p%%$'\n'*}
     git -C "$src" rebase --abort 2>/dev/null
-    say "the same file changed on two machines; ask Claude to resolve the dotfiles-sync conflict"
+    target=
+    [ -n "$p" ] && target_of "${p#.dotfiles-sync/}"
+    say "the same file changed on two machines${target:+, such as $target}; ask Claude to resolve the dotfiles-sync conflict"
   elif ! git -C "$src" diff --quiet 2>/dev/null || ! git -C "$src" diff --cached --quiet 2>/dev/null; then
     # git refuses to rebase over changes the sync does not own, such as a
     # hand edit in the source repo or another dotfile.

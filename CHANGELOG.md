@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Windows, the sync works when `MSYS_NO_PATHCONV` is set in the environment. Before, no project, VS Code, or gh folder could be applied.
 - When a project, VS Code, or gh folder fails to apply, the message gives the command that shows why for that folder, with `--dry-run`. It used to suggest a plain `chezmoi apply -v`, which applies the home folder instead, over local edits not synced yet.
 
+### Added
+
+- The conflict message names the first file in conflict.
+
 ## [1.3.1] - 2026-10-23
 
 ### Fixed
