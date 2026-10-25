@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Resolving a conflict no longer loses the other edits this machine had already committed. The realignment on the remote dropped them, and the next sync set those files back to the remote version; the skill now adds them back before syncing.
 - The conflict steps work in Git Bash on Windows, which rewrote the `origin/main:<path>` argument of `git show` into a Windows path.
+- On Windows, the sync works when `MSYS_NO_PATHCONV` is set in the environment. Before, no project, VS Code, or gh folder could be applied.
 
 ## [1.3.1] - 2026-10-23
 

@@ -360,9 +360,12 @@ git clone -q "$SB/A/code/proj" src/proj
 git init -q other/proj
 # shellcheck disable=SC2088
 printf '~/src\n~/other\n' >.config/dotfiles-sync/projects
-out=$(sync)
+# Exported in a Git Bash session, this variable stops the conversion of the
+# /c/... paths the hook passes to chezmoi; the hook must not depend on it.
+out=$(MSYS_NO_PATHCONV=1 sync)
 check "two messages make one JSON line" \
   '[ "$(printf "%s\n" "$out" | wc -l)" -eq 1 ] && grep -q "two projects" <<<"$out" && grep -q "from another machine" <<<"$out"'
+check "MSYS_NO_PATHCONV in the environment breaks no apply" '! grep -q "could not apply" <<<"$out"'
 # shellcheck disable=SC2088
 echo '~/src' >.config/dotfiles-sync/projects
 check "a clone at another path gets the project files" \

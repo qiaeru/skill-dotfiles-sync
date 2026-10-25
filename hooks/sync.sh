@@ -229,9 +229,11 @@ remote_failed() {
 for d in "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do
   case ":$PATH:" in *":$d:"*) ;; *) [ -d "$d" ] && PATH=$PATH:$d ;; esac
 done
-# Git Bash on Windows, where paths go through cygpath.
+# Git Bash on Windows, where paths go through cygpath. chezmoi gets /c/...
+# paths and relies on Git Bash to convert them, which these variables stop.
 win=
 command -v cygpath >/dev/null 2>&1 && win=1
+unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL
 if ! command -v chezmoi >/dev/null 2>&1; then
   # Without chezmoi there is no source to ask for, so the default one stands in.
   [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/chezmoi/.git" ] &&
