@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- When chezmoi 2.74 or later refuses an age key that other users can read, which it does outside Windows, the sync now says so and gives the `chmod 600` fix. It used to point to `chezmoi doctor`. The skill also sets those permissions when it restores the key on a new machine, where a pasted key got 644.
+
 ## [1.4.0] - 2026-10-25
 
 ### Fixed

@@ -535,6 +535,29 @@ sync >/dev/null
 check "a deletion survives a failed apply elsewhere" '[ ! -e .claude/commands/retry.md ]'
 on B
 
+# chezmoi 2.74 and later refuse an age key that other users can read (outside
+# Windows): the hook names the fix instead of pointing to chezmoi doctor. The
+# fake chezmoi gives the same error on any version; the real one is checked
+# too where it enforces the rule, as on the CI.
+mkdir -p "$SB/badkey"
+cat >"$SB/badkey/chezmoi" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" status "*)
+  echo "chezmoi: .gitconfig: \$HOME/.config/chezmoi/key.txt: identity file has group and/or world permissions" >&2
+  exit 1 ;;
+esac
+exec "$(command -v chezmoi)" "\$@"
+EOF
+chmod +x "$SB/badkey/chezmoi"
+out=$(PATH="$SB/badkey:$PATH" sync)
+check "a key readable by others is named" 'grep -q "chmod 600" <<<"$out" && ! grep -q "chezmoi doctor" <<<"$out"'
+if ! command -v cygpath >/dev/null && [[ $(chezmoi --version) =~ v2\.([0-9]+)\. && ${BASH_REMATCH[1]} -ge 74 ]]; then
+  chmod 644 .config/chezmoi/key.txt
+  out=$(sync)
+  chmod 600 .config/chezmoi/key.txt
+  check "chezmoi's own refusal of a 644 key is named" 'grep -q "chmod 600" <<<"$out"'
+fi
+
 # A push the remote refuses for lack of credentials is not called offline.
 cat >"$SB/failing/git" <<EOF
 #!/usr/bin/env bash

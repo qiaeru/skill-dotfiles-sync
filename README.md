@@ -47,7 +47,7 @@ Other dotfiles you manage with chezmoi in the same repo, a `.bashrc` for instanc
 
 - Every synced file is encrypted with age before it reaches Git. The remote, and whoever can read it, sees only ciphertext.
 - File names, folder structure, commit dates, and the machine name in commit messages are not encrypted. That is why the repo should be private all the same.
-- The age key (`~/.config/chezmoi/key.txt`) never goes into Git. Keep a copy in your password manager: every new machine needs it, and without it the repo cannot be decrypted. The skill covers a lost or leaked key.
+- The age key (`~/.config/chezmoi/key.txt`) never goes into Git. Keep a copy in your password manager: every new machine needs it, and without it the repo cannot be decrypted. Outside Windows it must stay readable by you alone (`chmod 600`), since chezmoi 2.74 and later refuse it otherwise. The skill covers a lost or leaked key.
 - An SSH private key you choose to sync is only as safe as that age key. If the age key leaks, rotate the SSH keys too; the skill walks through it.
 - The sync runs only in your own sessions, with your own Git credentials. Nothing is sent anywhere but the Git remote you chose.
 

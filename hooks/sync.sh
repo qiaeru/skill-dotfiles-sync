@@ -280,10 +280,18 @@ load_ignores "$src/.chezmoiignore"
 written=$(chezmoi state dump --format=json 2>/dev/null)
 home_abs=$(abs "$HOME")
 
-status=$(chezmoi status --include=files 2>/dev/null) || {
-  say "chezmoi could not compare the files; run 'chezmoi doctor'"
+# status is the first command that decrypts. Its stderr goes to a file read
+# only on failure, so a run that succeeds spawns nothing more.
+if ! status=$(chezmoi status --include=files 2>"$src/.git/dotfiles-sync.err"); then
+  case $(<"$src/.git/dotfiles-sync.err") in
+    # chezmoi 2.74 and later refuse an age key that other users can read,
+    # outside Windows. A key pasted into a new file gets the umask's 644.
+    *"identity file has group and/or world permissions"*)
+      say "chezmoi refuses the age key because other users can read it; run 'chmod 600' on the identity file named in ~/.config/chezmoi/chezmoi.toml" ;;
+    *) say "chezmoi could not compare the files; run 'chezmoi doctor'" ;;
+  esac
   exit 0
-}
+fi
 classify "$status" "" 0
 # The home apply runs only when something waits for it: a source-side change
 # found here (a reset, a file never applied), a change the pull brings, a root
