@@ -33,7 +33,10 @@ Deleting a whole project folder deletes nothing on the other machines. Deleting 
 
 ## Drop a project
 
-A deleted or abandoned project keeps its files in the source repo, and any machine with a clone of that name gets them back. To drop it from the sync for good, delete `.dotfiles-sync/projects/<name>` in the source repo, then sync. The files stay in every existing clone.
+A deleted or abandoned project keeps its files in the source repo, and any machine with a clone of that name gets them back. Deleting `.dotfiles-sync/projects/<name>` is not enough while a machine's list still covers a clone of that name: its next sync adds the clone's files back. Drop the project in one of two ways, and the files stay in every existing clone either way:
+
+- For every machine at once, replace the contents of `.dotfiles-sync/projects/<name>` in the source repo with a single `.chezmoiignore` holding the line `*`, then sync. That folder stays in the repo, and every machine skips the project. This is the only way when a list names a folder of repos, since such a line cannot leave one repo out.
+- When each machine lists the project on a line of its own, delete that line from `~/.config/dotfiles-sync/projects` on every machine, then delete `.dotfiles-sync/projects/<name>` in the source repo and sync.
 
 ## A file the project starts tracking
 

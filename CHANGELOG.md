@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Dropping a project from the sync, as the skill described it, did not hold while a machine still listed a clone of it: deleting the project's folder from the source repo was not enough, since that machine added the files back at its next sync. The skill now leaves a `.chezmoiignore` holding `*` in that folder, or has each machine take the project off its list.
+
 ## [1.4.1] - 2026-12-04
 
 ### Fixed

@@ -435,6 +435,19 @@ sync >/dev/null
 check "a file the project stops tracking syncs again" \
   '[ "$(cat src/proj/sub/CLAUDE.md 2>/dev/null)" = "untracked on A" ] && [ ! -e "$(src)/$p/.tracked" ]'
 
+# A project dropped for good, as projects.md shows: its tree holds only a
+# .chezmoiignore with *, and a machine that still lists a clone adds nothing.
+on A
+find "$(src)/$p" -mindepth 1 -delete
+echo '*' >"$(src)/$p/.chezmoiignore"
+sync >/dev/null
+on B
+sync >/dev/null
+echo 'after the drop' >src/proj/CLAUDE.md
+sync >/dev/null
+check "a dropped project adds nothing back and keeps its files" \
+  '[ -z "$(git --git-dir="$SB/remote.git" ls-tree -r --name-only main -- "$p/" | grep -v "chezmoiignore$")" ] && [ "$(cat src/proj/CLAUDE.md)" = "after the drop" ] && [ -f "$SB/A/code/proj/CLAUDE.md" ]'
+
 # The GitHub CLI config travels, its token file never does.
 mkdir -p "$(ghdir)"
 printf 'aliases:\n    co: pr checkout\n' >"$(ghdir)/config.yml"
