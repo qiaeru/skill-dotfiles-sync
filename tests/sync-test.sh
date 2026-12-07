@@ -250,6 +250,19 @@ on A
 out=$(sync)
 check "a deleted file named like a glob removes no other file" \
   '! grep -q "could not apply" <<<"$out" && [ ! -e ".claude/commands/a[1].md" ] && [ ! -e ".claude/commands/b{2}.md" ] && [ -f .claude/commands/a1.md ] && [ -f .claude/commands/b2.md ]'
+# Windows forbids ? and * in a file name; elsewhere they are escaped too.
+if ! command -v cygpath >/dev/null; then
+  for f in 'c?.md' c1.md 'd*.md' d1.md; do echo 'x' >".claude/commands/$f"; done
+  sync >/dev/null
+  on B
+  sync >/dev/null
+  rm '.claude/commands/c?.md' '.claude/commands/d*.md'
+  sync >/dev/null
+  on A
+  out=$(sync)
+  check "a deleted file named with ? or * removes no other file" \
+    '! grep -q "could not apply" <<<"$out" && [ ! -e ".claude/commands/c?.md" ] && [ ! -e ".claude/commands/d*.md" ] && [ -f .claude/commands/c1.md ] && [ -f .claude/commands/d1.md ]'
+fi
 
 printf '.claude/skills/private\n.config/git/attributes\n' >"$(src)/.chezmoiignore"
 mkdir -p .claude/skills/private .claude/skills/public
@@ -520,6 +533,29 @@ out=$(PATH="$SB/failing:$PATH" sync)
 check "a failed apply says so" 'grep -q "could not apply" <<<"$out" && ! grep -q 16 "$(vscode)/settings.json"'
 sync >/dev/null
 check "a failed apply is retried at the next sync" 'grep -q 16 "$(vscode)/settings.json"'
+
+# A removal pulled into a tree whose apply failed leaves the file on disk and
+# unmanaged. With the pending list lost too, as when the hook is cut short,
+# the next sync must apply the removal, not add the file back.
+on A
+mkdir -p "$(vscode)/snippets"
+echo '{}' >"$(vscode)/snippets/gone.json"
+sync >/dev/null
+on B
+sync >/dev/null
+on A
+rm "$(vscode)/snippets/gone.json"
+sync >/dev/null
+on B
+PATH="$SB/failing:$PATH" sync >/dev/null
+rm -f "$(src)/.git/dotfiles-sync.pending"
+check "a removal a tree could not apply leaves the file for now" '[ -f "$(vscode)/snippets/gone.json" ]'
+sync >/dev/null
+check "a removal a tree could not apply reaches it at the next sync" '[ ! -e "$(vscode)/snippets/gone.json" ]'
+on A
+sync >/dev/null
+check "a removal a tree could not apply comes back nowhere" '[ ! -e "$(vscode)/snippets/gone.json" ]'
+on B
 
 # The same for the home: a deletion leaves the status clean once pulled, so
 # only the pending list brings it at the next sync.
