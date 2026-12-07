@@ -361,13 +361,25 @@ drop_large() {
   [ ${#new[@]} -gt 0 ] && say "left out ${#new[@]} new file(s) over 1 MB, such as ${new[0]}; ask Claude to add one by hand to sync it anyway"
   return 0
 }
+# Deletes from the file $1 every line equal to one of the other arguments. In
+# bash rather than grep, and the file is rewritten only when a line goes, so
+# the usual run spawns nothing.
+drop_lines() {
+  local f=$1 drop='' rest='' l hit=
+  shift
+  [ -f "$f" ] && [ $# -gt 0 ] || return 0
+  for l in "$@"; do drop+=${drop:+$'\n'}$l; done
+  while IFS= read -r l || [ -n "$l" ]; do
+    if has_line "$l" "$drop"; then hit=1; else rest+=$l$'\n'; fi
+  done <"$f"
+  [ -n "$hit" ] || return 0
+  printf '%s' "$rest" >"$f.tmp" && mv -f "$f.tmp" "$f"
+}
 # A file deleted earlier and created again must leave the removal list, or
 # the next apply deletes it.
 unremove() {
-  [ -f "$1" ] || return 0
   escape_globs "${added[@]}"
-  grep -Fxv -f <(printf '%s\n' "${escaped[@]}") "$1" >"$1.tmp"
-  mv "$1.tmp" "$1"
+  drop_lines "$1" "${escaped[@]}"
 }
 rm_lines=
 read_file "$src/.chezmoiremove" rm_lines
@@ -478,7 +490,7 @@ fi
 if [ -d "$vscode" ]; then
   tree_src+=("$src/.dotfiles-sync/vscode")
   tree_dest+=("$vscode")
-  tree_mark+=("")
+  tree_mark+=("$src/.git/dotfiles-sync-vscode")
 fi
 if [ -n "${GH_CONFIG_DIR:-}" ]; then
   gh=$GH_CONFIG_DIR
@@ -490,11 +502,12 @@ fi
 if [ -d "$gh" ]; then
   tree_src+=("$src/.dotfiles-sync/gh")
   tree_dest+=("$gh")
-  tree_mark+=("")
+  tree_mark+=("$src/.git/dotfiles-sync-gh")
 fi
 # The destinations in chezmoi's form, from one cygpath call.
 tree_abs=()
 tree_list=()
+tree_skip=()
 if [ ${#tree_dest[@]} -gt 0 ]; then
   while IFS= read -r p; do tree_abs+=("$p"); done < <(abs "${tree_dest[@]}")
 fi
@@ -645,31 +658,51 @@ ext_post() {
 
 
 # Same capture as the home folder, one tree at a time. Returns 1 on a failure,
-# so the pull never runs over changes it could not save. A project also sets
-# list, its candidate files, which the marker keeps for the next run.
+# so the pull never runs over changes it could not save. Also sets list, the
+# tree's candidate files, which the marker keeps for the next run.
 capture_tree() {
-  local fresh=0 specs=() tracked=() paths=() untracked=() path tracked_lines='' prev=
+  local proj='' fresh=0 specs=() tracked=() paths=() untracked=() look=() path tracked_lines='' prev=
   list=
-  [ -n "$mark" ] && [ ! -e "$mark" ] && fresh=1
+  skipped=
+  [[ $tsrc == "$src/.dotfiles-sync/projects/"* ]] && proj=1
+  [ -n "$proj" ] && [ ! -e "$mark" ] && fresh=1
   cd "$tdest" || return 0
-  if [ -n "$mark" ]; then
-    # Stamped before the scan, so an edit made during this run is newer than
-    # the stamp the next run compares with. Without a source yet there is
-    # nothing to skip, so no stamp.
-    [ -d "$tsrc" ] && : >"$mark.next"
+  # Stamped before the scan, so an edit made during this run is newer than the
+  # stamp the next run compares with. Without a source yet there is nothing
+  # to skip, so no stamp.
+  [ -d "$tsrc" ] && : >"$mark.next"
+  if [ -n "$proj" ]; then
     while IFS= read -r -d '' path; do
-      project_file "$path" && paths+=("$path") && list+=$path$'\n'
+      project_file "$path" && paths+=("$path")
     done < <(git ls-files --others --exclude=node_modules -z -- "${PROJECT_SPECS[@]}")
-    # The same candidates as at the last sync and none modified since: no
-    # local change, so the chezmoi calls that make most of a run are skipped.
-    # A deletion, an addition, or a file the project starts tracking changes
-    # the list.
-    if [ "$fresh" = 0 ] && [ -d "$tsrc" ] && [ -f "$mark.time" ]; then
-      IFS= read -r -d '' prev <"$mark"
-      if [ "$list" = "$prev" ] &&
-        { [ -z "$list" ] || [ -z "$(find "${paths[@]/#/./}" -newer "$mark.time" 2>/dev/null)" ]; }; then
-        return 0
+  else
+    # The VS Code or gh folder can move (GH_CONFIG_DIR), so the list holds it.
+    list=$tdest$'\n'
+    # A file added by hand also syncs here, and its source changes with the
+    # add, so the source is checked for newer files too.
+    look=("$tsrc")
+    if [ "${tsrc##*/}" = gh ]; then
+      # Never hosts.yml: it holds the GitHub token.
+      [ -f config.yml ] && paths=(config.yml)
+    else
+      for path in settings.json keybindings.json; do [ -f "$path" ] && paths+=("$path"); done
+      if [ -d snippets ]; then
+        while IFS= read -r path; do paths+=("$path"); done < <(find snippets -type f)
       fi
+    fi
+  fi
+  for path in ${paths[@]+"${paths[@]}"}; do list+=$path$'\n'; done
+  # The same candidates as at the last sync and none modified since: no local
+  # change, so the chezmoi calls that make most of a run are skipped. A
+  # deletion, an addition, or a file the project starts tracking changes the
+  # list.
+  if [ "$fresh" = 0 ] && [ -d "$tsrc" ] && [ -f "$mark.time" ]; then
+    IFS= read -r -d '' prev <"$mark"
+    look+=(${paths[@]+"${paths[@]/#/./}"})
+    if [ "$list" = "$prev" ] &&
+      { [ ${#look[@]} -eq 0 ] || [ -z "$(find "${look[@]}" -newer "$mark.time" 2>/dev/null)" ]; }; then
+      skipped=1
+      return 0
     fi
   fi
   load_ignores "$tsrc/.chezmoiignore"
@@ -679,7 +712,7 @@ capture_tree() {
     # A file the project's Git now tracks travels with the project: stop
     # managing it, but leave it on the other machines. The .tracked list keeps
     # a machine that has not pulled the project yet from adding it back.
-    if [ -n "$mark" ] && [ -n "$managed" ]; then
+    if [ -n "$proj" ] && [ -n "$managed" ]; then
       while IFS= read -r path; do specs+=(":(literal)$path"); done <<<"$managed"
       while IFS= read -r -d '' path; do tracked+=("$path"); done < <(git ls-files -z -- "${specs[@]}")
       if [ ${#tracked[@]} -gt 0 ]; then
@@ -687,6 +720,14 @@ capture_tree() {
         printf '%s\n' "${tracked[@]}" >>"$tsrc/.tracked"
         managed=$(cz managed --include=files --path-style relative 2>/dev/null) || return 1
       fi
+    fi
+    # A file added by hand to VS Code or gh is no candidate, so nothing the
+    # next run checks would show an edit to it. Listed here, it keeps the list
+    # from ever matching, and the tree from being skipped.
+    if [ -z "$proj" ]; then
+      while IFS= read -r path; do
+        [ -n "$path" ] && ! has_line "$path" "$list" && list+=$path$'\n'
+      done <<<"$managed"
     fi
     status=$(cz status --include=files 2>/dev/null) || return 1
     classify "$status" "$tabs" "$fresh"
@@ -704,31 +745,20 @@ capture_tree() {
   read_file "$tsrc/.chezmoiremove" rm_lines
   rm_dest=$tabs
   rm_hit=
-  if [ -n "$mark" ]; then
-    read_file "$tsrc/.tracked" tracked_lines
-    for path in ${paths[@]+"${paths[@]}"}; do
-      if [ -n "$tracked_lines" ] && has_line "$path" "$tracked_lines"; then
-        # Untracked here but tracked once: the project stopped tracking it,
-        # so it syncs again. Never tracked here: this clone has not pulled
-        # the commit that tracks it yet.
-        [ -n "$(git log -1 --format=%h -- ":(literal)$path" 2>/dev/null)" ] || continue
-        untracked+=("$path")
-      fi
-      candidate "$path"
-    done
-    if [ ${#untracked[@]} -gt 0 ]; then
-      grep -Fxv -f <(printf '%s\n' "${untracked[@]}") "$tsrc/.tracked" >"$tsrc/.tracked.tmp"
-      mv "$tsrc/.tracked.tmp" "$tsrc/.tracked"
-      [ -s "$tsrc/.tracked" ] || rm "$tsrc/.tracked"
+  read_file "$tsrc/.tracked" tracked_lines
+  for path in ${paths[@]+"${paths[@]}"}; do
+    if [ -n "$tracked_lines" ] && has_line "$path" "$tracked_lines"; then
+      # Untracked here but tracked once: the project stopped tracking it, so
+      # it syncs again. Never tracked here: this clone has not pulled the
+      # commit that tracks it yet. Only a project has a .tracked list.
+      [ -n "$(git log -1 --format=%h -- ":(literal)$path" 2>/dev/null)" ] || continue
+      untracked+=("$path")
     fi
-  elif [ "${tsrc##*/}" = gh ]; then
-    # Never hosts.yml: it holds the GitHub token.
-    candidate config.yml
-  else
-    for f in settings.json keybindings.json; do candidate "$f"; done
-    if [ -d snippets ]; then
-      while IFS= read -r path; do candidate "$path"; done < <(find snippets -type f)
-    fi
+    candidate "$path"
+  done
+  if [ ${#untracked[@]} -gt 0 ]; then
+    drop_lines "$tsrc/.tracked" "${untracked[@]}"
+    [ -s "$tsrc/.tracked" ] || rm "$tsrc/.tracked"
   fi
   [ -n "$rm_hit" ] && rm_trees+=${tsrc#"$src"/}$'\n'
   drop_large "$tdest/"
@@ -749,6 +779,7 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
     exit 0
   fi
   tree_list[i]=$list
+  tree_skip[i]=$skipped
 done
 cd "$HOME" || exit 0
 
@@ -870,7 +901,7 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
   tsrc=${tree_src[$i]} tdest=${tree_dest[$i]} mark=${tree_mark[$i]}
   [ -d "$tsrc" ] || continue
   rel=${tsrc#"$src"/}
-  if { [ -n "$mark" ] && [ ! -e "$mark" ]; } || [[ $pulled_src == *$'\n'"$rel/"* ]] ||
+  if { [[ $rel == .dotfiles-sync/projects/* ]] && [ ! -e "$mark" ]; } || [[ $pulled_src == *$'\n'"$rel/"* ]] ||
     has_line "$rel" "$pending" || has_line "$rel" "$rm_trees"; then
     n=$(cz status --include=files,remove 2>/dev/null | wc -l)
     cz apply --force --no-tty || {
@@ -881,10 +912,11 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
     }
     pulled=$((pulled + n))
   fi
-  if [ -n "$mark" ]; then
-    printf '%s' "${tree_list[$i]}" >"$mark"
-    mv -f "$mark.next" "$mark.time" 2>/dev/null
-  fi
+  # A skipped tree keeps its marker and its older stamp, which spares a mv:
+  # the next run then checks more, never less.
+  [ -n "${tree_skip[$i]}" ] && continue
+  printf '%s' "${tree_list[$i]}" >"$mark"
+  mv -f "$mark.next" "$mark.time" 2>/dev/null
 done
 # Machine-local, like the markers: the source's .git never syncs.
 [ -n "$pending$still_pending" ] && printf '%s' "$still_pending" >"$pending_file"

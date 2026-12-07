@@ -402,6 +402,25 @@ on B
 sync >/dev/null
 check "an edit after an idle sync propagates" '[ "$(cat src/proj/CLAUDE.md)" = "edited again on A" ]'
 
+# Once settled, a sync skips the chezmoi calls of every tree, VS Code
+# included. A file added to VS Code by hand is no candidate, so that tree is
+# never skipped, and the file's edits keep reaching the other machine.
+sync >/dev/null
+sync >/dev/null
+: >"$SB/chezmoi.log"
+PATH="$SB/logging:$PATH" sync >/dev/null
+check "an idle sync skips the chezmoi calls of every tree" '! grep -q -- --source "$SB/chezmoi.log"'
+mkdir -p "$(vscode)/profiles"
+echo 'v1' >"$(vscode)/profiles/p.json"
+chezmoi --source "$(src)/.dotfiles-sync/vscode" --destination "$(vscode)" add --encrypt "$(vscode)/profiles/p.json"
+sync >/dev/null
+sync >/dev/null
+echo 'v2' >"$(vscode)/profiles/p.json"
+sync >/dev/null
+on A
+sync >/dev/null
+check "a file added by hand to VS Code keeps syncing its edits" '[ "$(cat "$(vscode)/profiles/p.json" 2>/dev/null)" = v2 ]'
+
 # A pull made outside the hook (chezmoi update, a hand pull, a run cut after
 # its pull) leaves the next pull with nothing new; the changes it brought must
 # still be applied, to the trees and to the home.
@@ -472,6 +491,22 @@ on A
 mkdir -p "$(ghdir)"
 sync >/dev/null
 check "the GitHub CLI config reaches the other machine" 'grep -q "pr checkout" "$(ghdir)/config.yml"'
+
+# gh skips its chezmoi calls once settled. A machine upgraded from a hook
+# without the gh marker is not a fresh clone: a deletion there still goes out.
+sync >/dev/null
+sync >/dev/null
+: >"$SB/chezmoi.log"
+PATH="$SB/logging:$PATH" sync >/dev/null
+check "an idle sync skips the GitHub CLI's chezmoi calls" '[ -s "$SB/chezmoi.log" ] && ! grep -q "dotfiles-sync/gh " "$SB/chezmoi.log"'
+rm -f "$(src)/.git/dotfiles-sync-gh"*
+rm "$(ghdir)/config.yml"
+sync >/dev/null
+on B
+sync >/dev/null
+check "a deletion without the gh marker reaches the other machine" '[ ! -e "$(ghdir)/config.yml" ]'
+on A
+check "a deletion without the gh marker does not come back" '[ ! -e "$(ghdir)/config.yml" ]'
 
 # VS Code extensions travel as a list, applied after the push. The sleeps
 # keep the mtime checks apart on filesystems with 1 s mtimes.
