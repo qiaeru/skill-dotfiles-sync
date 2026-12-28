@@ -178,6 +178,40 @@ check "a new file over 1 MB is left out and named" '! grep -q big.bin <<<"$remot
 out=$(sync)
 check "a large file is named only once" '! grep -q "over 1 MB" <<<"$out"'
 
+# SessionEnd leaves the sync to a detached process, since Claude Code cancels
+# the hook after 1.5 s. What only that run would say waits for the next start.
+echo 'from the end of a session' >.claude/end.md
+head -c 2000000 /dev/zero >.claude/skills/foo/big2.bin
+out=$("$BASH" "$SYNC" --detach)
+for ((i = 0; i < 60; i++)); do
+  remote_files=$(git --git-dir="$SB/remote.git" ls-tree -r --name-only main)
+  grep -q encrypted_end.md <<<"$remote_files" && [ ! -d "$(src)/.git/dotfiles-sync.lock" ] && break
+  sleep 1
+done
+check "a detached sync outlives the hook and stays silent" \
+  '[ -z "$out" ] && grep -q encrypted_end.md <<<"$remote_files"'
+out=$(sync)
+check "a detached sync leaves its one-time message to the next one" 'grep -q "big2.bin" <<<"$out"'
+out=$(sync)
+check "a message left by a detached sync shows once" '[ -z "$out" ]'
+
+# A session that starts while another sync runs waits for it, then syncs.
+echo 'after the wait' >.claude/end.md
+mkdir "$(src)/.git/dotfiles-sync.lock"
+(sleep 2; rmdir "$(src)/.git/dotfiles-sync.lock") &
+sync >/dev/null
+check "a sync waits for the one that is running" '[ -z "$(chezmoi status .claude/end.md)" ]'
+wait
+
+# A lock a killed run left behind blocks the sync for a while, then clears.
+mkdir "$(src)/.git/dotfiles-sync.lock"
+echo 'locked out' >.claude/end.md
+sync >/dev/null
+check "a recent lock holds the sync back" '[ -n "$(chezmoi status .claude/end.md)" ]'
+touch -t 202001010000 "$(src)/.git/dotfiles-sync.lock"
+sync >/dev/null
+check "a stale lock is cleared" '[ -z "$(chezmoi status .claude/end.md)" ] && [ ! -d "$(src)/.git/dotfiles-sync.lock" ]'
+
 # Machine B: joins with chezmoi init --apply, then edits, adds, deletes.
 mkdir -p "$SB/B"
 on B
@@ -200,6 +234,7 @@ check "a new file propagates" '[ -f .claude/agents/review.md ]'
 check "a deletion propagates" '[ ! -e .claude/commands/hi.md ]'
 check "files outside the allow-list are left alone" '[ -f .claude/.credentials.json ] && [ -f .claude/projects/p/session.jsonl ]'
 check "the user hears about pulled changes" 'grep -q "from another machine" <<<"$out"'
+check "pulled files make Claude Code reload its skills" 'grep -q "\"reloadSkills\": true}}$" <<<"$out"'
 check "a Git config edit propagates" 'grep -q "name = B" .gitconfig'
 check "a deletion that empties a folder propagates" '[ ! -e .config/git/ignore ]'
 
@@ -433,6 +468,42 @@ git -C "$(src)" pull -q --rebase
 sync >/dev/null
 check "changes pulled outside the hook are applied at the next sync" \
   '[ "$(cat src/proj/CLAUDE.md)" = "pulled by hand" ] && [ -f .claude/commands/hand.md ]'
+
+# An edit made while the sync runs, after its capture: the apply must not
+# overwrite it, in the home or in a tree. A git earlier on PATH makes both
+# edits right after the pull.
+on A
+echo 'pulled during an edit' >.claude/commands/hand.md
+echo 'local' >code/proj/.claude/settings.local.json
+echo 'pulled during an edit' >code/proj/sub/CLAUDE.md
+sync >/dev/null
+on B
+mkdir -p "$SB/editing"
+cat >"$SB/editing/git" <<EOF
+#!/usr/bin/env bash
+"$(command -v git)" "\$@"
+code=\$?
+case " \$* " in *" pull "*)
+  echo '{"model":"edited meanwhile"}' >"\$HOME/.claude/settings.json"
+  echo 'edited meanwhile' >"\$HOME/src/proj/CLAUDE.md" ;;
+esac
+exit \$code
+EOF
+chmod +x "$SB/editing/git"
+out=$(PATH="$SB/editing:$PATH" sync)
+check "an edit made during the sync is not overwritten" \
+  'grep -q "changed here during the sync" <<<"$out" && grep -q meanwhile .claude/settings.json && grep -q meanwhile src/proj/CLAUDE.md'
+sync >/dev/null
+check "the pulled changes are applied at the next sync" \
+  'grep -q "pulled during" .claude/commands/hand.md && grep -q "pulled during" src/proj/sub/CLAUDE.md'
+on A
+sync >/dev/null
+check "the edit made during the sync reaches the other machine" \
+  'grep -q meanwhile .claude/settings.json && grep -q meanwhile code/proj/CLAUDE.md'
+echo 'pulled by hand' >code/proj/CLAUDE.md
+sync >/dev/null
+on B
+sync >/dev/null
 
 # A fresh clone at a path that held an older one is not a deletion.
 on B

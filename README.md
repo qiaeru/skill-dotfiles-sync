@@ -6,7 +6,7 @@ Once a machine is set up, there is nothing to run: edit a setting, add a skill, 
 
 ## How it works
 
-The plugin's hooks run [sync.sh](hooks/sync.sh) at `SessionStart` (on startup and resume) and at `SessionEnd`. Each run does, in order:
+The plugin's hooks run [sync.sh](hooks/sync.sh) at `SessionStart` (on startup and resume) and at `SessionEnd`. Claude Code gives a plugin 1.5 seconds when a session ends, less than a sync takes, so that run continues in the background after the session closes. Each run does, in order:
 
 1. capture local changes into the chezmoi source repo: edits to synced files, new files from the allow-list (encrypted on the way in), and deletions (recorded in `.chezmoiremove` so the other machines drop the file too);
 2. commit them;
@@ -18,7 +18,7 @@ Local changes are committed before the pull, so the forced apply never overwrite
 
 A file edited outside a Claude Code session, a `~/.gitconfig` changed from a terminal for instance, goes out at the start of the next session.
 
-The script prints nothing when all goes well. Otherwise it shows one line to you (a `systemMessage`), never to the model, and it always exits successfully, so a failed sync never blocks a session.
+The script prints nothing when there is nothing to report. Otherwise it shows you a message at session start (a `systemMessage`), never to the model, and it always exits successfully, so a failed sync never blocks a session. What the run at the end of a session has to say waits for the next start. When a sync at session start brings files, Claude Code reloads its skills, so a skill added on another machine is there from the first prompt.
 
 ## What syncs
 
@@ -122,7 +122,7 @@ The repository doubles as the `dotfiles-sync` plugin and as its own marketplace:
 
 ## Tests
 
-[sync-test.sh](tests/sync-test.sh) runs the hook end to end: two fake home folders share a bare Git remote in a temporary folder, and the test checks the first setup, the allow-list and exclusions across the home domains, encryption on the remote, edits, additions and deletions in both directions, new files over 1 MB, a file named like a glob pattern, a private key added by hand, a root renamed by hand, other chezmoi dotfiles left alone, a conflict and its resolution, a new machine that syncs before its first apply, an offline run, a remote that refuses the credentials, a sync with nothing to do that skips its apply and the chezmoi calls of every project and app folder, a file added by hand to VS Code, a failed apply retried at the next sync without bringing back a file deleted elsewhere, project files across two paths with a fresh clone and a file the project starts then stops tracking, a project dropped for good, changes pulled outside the hook, the VS Code user settings and extensions, the GitHub CLI config without its token file, and a machine without chezmoi. It needs chezmoi and Git, and touches nothing outside its temporary folder:
+[sync-test.sh](tests/sync-test.sh) runs the hook end to end: two fake home folders share a bare Git remote in a temporary folder, and the test checks the first setup, the allow-list and exclusions across the home domains, encryption on the remote, edits, additions and deletions in both directions, new files over 1 MB, a sync that outlives the hook, an edit made while a sync runs, a lock left by a killed run, a file named like a glob pattern, a private key added by hand, a root renamed by hand, other chezmoi dotfiles left alone, a conflict and its resolution, a new machine that syncs before its first apply, an offline run, a remote that refuses the credentials, a sync with nothing to do that skips its apply and the chezmoi calls of every project and app folder, a file added by hand to VS Code, a failed apply retried at the next sync without bringing back a file deleted elsewhere, project files across two paths with a fresh clone and a file the project starts then stops tracking, a project dropped for good, changes pulled outside the hook, the VS Code user settings and extensions, the GitHub CLI config without its token file, and a machine without chezmoi. It needs chezmoi and Git, and touches nothing outside its temporary folder:
 
 ```text
 bash tests/sync-test.sh
@@ -136,7 +136,9 @@ On every push, every pull request, and once a week, the [validate.yml](.github/w
 - A project must keep the same folder name on every machine, and its file allow-list is fixed in the hook: another kind of untracked file needs a change to `project_file` in `sync.sh`.
 - A conflict on a file stops the whole sync on that machine until it is resolved, so the other changes wait too.
 - The sync runs only around Claude Code sessions. A machine where you never open Claude Code never receives the changes.
-- The hook has 30 seconds at session start and 60 at the end. A project with no local change since its last sync costs about a tenth of a second, so dozens of listed projects fit in that time. A run cut short leaves a lock that the next run clears after two minutes; nothing is lost, since the files stay on disk and the next run captures them.
+- The hook has 30 seconds at session start. A project with no local change since its last sync costs about a tenth of a second, so dozens of listed projects fit in that time. A run cut short can leave a lock, which the hook clears after five minutes; nothing is lost, since the files stay on disk and the next run captures them.
+- A session that starts while the sync of the previous one is still running waits for it, up to ten seconds. Past that, it starts without a sync of its own.
+- A file you edit while a sync is applying changes is left alone, and the pulled changes wait for the next sync.
 - `.chezmoiignore` lines that use templates or negations are honored by chezmoi but not by the hook's discovery of new files, which only reads plain globs.
 
 ## License

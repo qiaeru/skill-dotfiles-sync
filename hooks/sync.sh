@@ -10,6 +10,20 @@
 # never be expanded, and there are no associative arrays.
 set -u
 
+# Claude Code cancels a plugin's SessionEnd hook after 1.5 s, whatever timeout
+# the plugin sets, and on Windows kills its child processes too. A sync takes
+# longer, so the end of a session hands it to a process that outlives the
+# hook: in a group of its own (set -m), and deaf to a closing terminal.
+detached=
+case "${1:-}" in
+  --detach)
+    trap '' HUP
+    set -m
+    "$BASH" "$0" --detached </dev/null >/dev/null 2>&1 &
+    exit 0 ;;
+  --detached) detached=1 ;;
+esac
+
 # The hook's whole reach in the home folder. Managed files under these roots
 # are kept in sync, including the ones added by hand.
 ROOTS=(.claude .gitconfig .config/git .ssh)
@@ -54,14 +68,26 @@ PROJECT_SPECS=(':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/AGEN
 exec 3>&1 >/dev/null
 messages=
 say() { messages+=${messages:+$'\n'}"dotfiles-sync: $1"; }
+# For a message no later run would repeat: nobody sees the output of a
+# detached run, so it waits in a file for the next session start.
+say_once() {
+  if [ -n "$detached" ]; then printf '%s\n' "$1" >>"$notices_file"; else say "$1"; fi
+}
+# Set once files were pulled: Claude Code has already looked for skills when
+# SessionStart hooks run, and would miss the new ones in this session.
+reload=
+ask_reload() { reload=', "hookSpecificOutput": {"hookEventName": "SessionStart", "reloadSkills": true}'; }
 locked=
+notices_read=
 # shellcheck disable=SC2329 # Run by the EXIT trap.
 finish() {
   [ -n "$locked" ] && rmdir "$lock" 2>/dev/null
   [ -n "$messages" ] || return 0
   local msg=${messages//\\/\\\\}
   msg=${msg//\"/\\\"}
-  printf '{"systemMessage": "%s"}\n' "${msg//$'\n'/\\n}" >&3
+  printf '{"systemMessage": "%s"%s}\n' "${msg//$'\n'/\\n}" "$reload" >&3
+  # Only once shown: a run cut short before this line leaves them.
+  [ -n "$notices_read" ] && rm -f "$notices_file"
 }
 trap finish EXIT
 
@@ -261,14 +287,29 @@ host=${DOTFILES_SYNC_HOST:-${HOSTNAME:-$(hostname)}}
 lock="$src/.git/dotfiles-sync.lock"
 # Machine-local, like the lock: the large files already named here.
 large_file="$src/.git/dotfiles-sync.large"
+notices_file="$src/.git/dotfiles-sync.notices"
+# A session often starts while the sync of the previous one still runs: wait
+# for it, within the 30 s the hook has, so this session gets what it pulls.
+if [ -z "$detached" ]; then
+  for ((i = 0; i < 10; i++)); do
+    [ -d "$lock" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +5 2>/dev/null)" ] || break
+    sleep 1
+  done
+fi
 if ! mkdir "$lock" 2>/dev/null; then
-  # A run lasts at most 60 s, so a lock older than two minutes was left by a
-  # killed one.
-  [ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] || exit 0
+  # A lock older than five minutes was left by a killed run: a live one takes
+  # seconds, and refreshes the lock when it installs extensions.
+  [ -n "$(find "$lock" -maxdepth 0 -mmin +5 2>/dev/null)" ] || exit 0
   rmdir "$lock" 2>/dev/null
   mkdir "$lock" 2>/dev/null || exit 0
 fi
 locked=1
+if [ -z "$detached" ] && [ -f "$notices_file" ]; then
+  while IFS= read -r line; do say "$line"; done <"$notices_file"
+  notices_read=1
+  # They may name files pulled after this session looked for its skills.
+  ask_reload
+fi
 
 managed=$(chezmoi managed --include=files --path-style relative 2>/dev/null) || {
   say "chezmoi could not read its source state; run 'chezmoi doctor'"
@@ -280,6 +321,9 @@ load_ignores "$src/.chezmoiignore"
 written=$(chezmoi state dump --format=json 2>/dev/null)
 home_abs=$(abs "$HOME")
 
+# Dates the start of the capture, for edited_since.
+start_file="$src/.git/dotfiles-sync.start"
+: >"$start_file"
 # status is the first command that decrypts. Its stderr goes to a file read
 # only on failure, so a run that succeeds spawns nothing more.
 if ! status=$(chezmoi status --include=files 2>"$src/.git/dotfiles-sync.err"); then
@@ -358,7 +402,7 @@ drop_large() {
     fi
   done
   added=(${keep[@]+"${keep[@]}"})
-  [ ${#new[@]} -gt 0 ] && say "left out ${#new[@]} new file(s) over 1 MB, such as ${new[0]}; ask Claude to add one by hand to sync it anyway"
+  [ ${#new[@]} -gt 0 ] && say_once "left out ${#new[@]} new file(s) over 1 MB, such as ${new[0]}; ask Claude to add one by hand to sync it anyway"
   return 0
 }
 # Deletes from the file $1 every line equal to one of the other arguments. In
@@ -620,6 +664,8 @@ ext_post() {
     adds=$(minus "$(minus "$(minus "$set" "$(installed_of "$seen")")" "$ext_cur")" "$failed")
     while IFS= read -r e; do
       [ -n "$e" ] || continue
+      # -c: a lock cleared meanwhile must not come back as a plain file.
+      touch -c "$lock"
       # $ext_cur is only searched line by line, and ext_publish sorts it.
       if code --install-extension "$e" >/dev/null 2>&1; then
         ext_cur+=$'\n'$e
@@ -643,7 +689,7 @@ ext_post() {
     printf '%s\n' "$list" >"$ext_cache/seen-$h"
   done
   if [ $((n_added + n_dropped)) -gt 0 ]; then
-    say "VS Code extensions: $n_added installed, $n_dropped removed"
+    say_once "VS Code extensions: $n_added installed, $n_dropped removed"
     # Published at once: an extension removed here before the next run must
     # have been seen in this machine's list, or the others would keep it.
     # After a failed push, the next run sends both commits.
@@ -652,10 +698,9 @@ ext_post() {
       err=$(LC_ALL=C git -C "$src" push -q 2>&1 >/dev/null) || remote_failed push "$err" "will retry next session"
     fi
   fi
-  [ ${#bad[@]} -gt 0 ] && say "could not install ${#bad[@]} VS Code extension(s), such as ${bad[0]}; skipped on this machine from now on"
+  [ ${#bad[@]} -gt 0 ] && say_once "could not install ${#bad[@]} VS Code extension(s), such as ${bad[0]}; skipped on this machine from now on"
   return 0
 }
-
 
 # Same capture as the home folder, one tree at a time. Returns 1 on a failure,
 # so the pull never runs over changes it could not save. Also sets list, the
@@ -868,6 +913,31 @@ pending=
 has_line . "$pending" && home_apply=1
 still_pending=
 
+# The capture is seconds old by now, and a session may be running next to a
+# detached sync: whether the status $1, taken right before an apply, shows a
+# file of $2 edited since this run began, which --force would overwrite. That
+# apply then waits for the next run, whose capture comes first. The first
+# column alone cannot tell: it also flags a file that left the sync, then came
+# back from another machine.
+edited_since() {
+  local l
+  while IFS= read -r l; do
+    [[ $l == M* && "$2/${l:3}" -nt $start_file ]] && return 0
+  done <<<"$1"
+  return 1
+}
+say_edited() {
+  local m="files changed here during the sync; the changes from the other machine will be applied at the next one"
+  [[ $messages == *"$m"* ]] || say "$m"
+}
+# The number of lines in $1, in $n.
+count_lines() {
+  local l
+  n=0
+  while IFS= read -r l; do [ -n "$l" ] && n=$((n + 1)); done <<<"$1"
+  return 0
+}
+
 # chezmoi apply refuses a root it does not manage. A root left with only
 # pending removals is not listed, but the removals are, and go in one by one
 # so the deletions reach this machine.
@@ -885,8 +955,14 @@ if [ -n "$home_apply" ]; then
     fi
   done
   if [ ${#targets[@]} -gt 0 ]; then
-    pulled=$(chezmoi status --include=files,remove "${targets[@]}" 2>/dev/null | wc -l)
-    if ! chezmoi apply --force --no-tty "${targets[@]}"; then
+    status=$(chezmoi status --include=files,remove "${targets[@]}" 2>/dev/null)
+    count_lines "$status"
+    if edited_since "$status" "$HOME"; then
+      say_edited
+      still_pending+=$'.\n'
+    elif chezmoi apply --force --no-tty "${targets[@]}"; then
+      pulled=$n
+    else
       say "could not apply the pulled files; run 'chezmoi apply --dry-run -v ${targets[*]}' to see why"
       has_line . "$pending" || printf '.\n' >>"$pending_file"
       exit 0
@@ -903,7 +979,13 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
   rel=${tsrc#"$src"/}
   if { [[ $rel == .dotfiles-sync/projects/* ]] && [ ! -e "$mark" ]; } || [[ $pulled_src == *$'\n'"$rel/"* ]] ||
     has_line "$rel" "$pending" || has_line "$rel" "$rm_trees"; then
-    n=$(cz status --include=files,remove 2>/dev/null | wc -l)
+    status=$(cz status --include=files,remove 2>/dev/null)
+    count_lines "$status"
+    if edited_since "$status" "$tdest"; then
+      say_edited
+      still_pending+=$rel$'\n'
+      continue
+    fi
     cz apply --force --no-tty || {
       # A plain chezmoi apply, wherever it runs, applies the home source.
       say "could not apply the pulled files to $tdest; run 'chezmoi --source \"$tsrc\" --destination \"$tdest\" apply --dry-run -v' to see why"
@@ -920,8 +1002,10 @@ for ((i = 0; i < ${#tree_src[@]}; i++)); do
 done
 # Machine-local, like the markers: the source's .git never syncs.
 [ -n "$pending$still_pending" ] && printf '%s' "$still_pending" >"$pending_file"
-# BSD wc pads its count with spaces; the arithmetic drops them.
-[ "$pulled" -gt 0 ] && say "updated $((pulled)) file(s) from another machine"
+if [ "$pulled" -gt 0 ]; then
+  say_once "updated $pulled file(s) from another machine"
+  ask_reload
+fi
 
 push_failed=
 if [ -n "$(git -C "$src" log --format=%H '@{u}..HEAD' 2>/dev/null)" ]; then

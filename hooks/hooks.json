@@ -18,8 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/sync.sh\"",
-            "timeout": 60
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/sync.sh\" --detach"
           }
         ]
       }
