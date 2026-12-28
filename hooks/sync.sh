@@ -50,7 +50,9 @@ project_file() {
     */CLAUDE.md | */CLAUDE.local.md | */AGENTS.md | */.mcp.json) return 0 ;;
     */.claude/settings.json | */.claude/settings.local.json) return 0 ;;
     */.claude/skills/* | */.claude/agents/* | */.claude/commands/* | \
-      */.claude/hooks/* | */.claude/rules/* | */.claude/output-styles/*) return 0 ;;
+      */.claude/hooks/* | */.claude/rules/* | */.claude/output-styles/* | \
+      */.claude/workflows/* | */.claude/agent-memory/* | \
+      */.claude/agent-memory-local/*) return 0 ;;
     */.vscode/settings.json | */.vscode/launch.json | */.vscode/tasks.json | \
       */.vscode/extensions.json | */.vscode/*.code-snippets) return 0 ;;
   esac

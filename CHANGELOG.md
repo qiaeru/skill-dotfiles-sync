@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 
 ### Added
 
+- A project's `.claude/workflows/`, `.claude/agent-memory/`, and `.claude/agent-memory-local/` folders now sync when the project's Git does not track them.
 - When a sync at session start brings files, Claude Code reloads its skills, so a skill added on another machine can be used right away.
 - The skill covers the post-quantum age keys that chezmoi 2.75 generates: with such a key, every machine needs 2.75 or later. Existing keys keep working.
 
