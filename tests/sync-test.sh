@@ -307,6 +307,14 @@ echo '* -text' >.config/git/attributes
 sync >/dev/null
 check ".chezmoiignore keeps a file out without blocking the others" \
   '! chezmoi managed | grep -Eq "private|attributes" && chezmoi managed | grep -q public'
+# Leaving the sync, as SKILL.md shows: forgotten first, then ignored.
+echo 'mine' >.claude/commands/mine.md
+sync >/dev/null
+chezmoi forget --force .claude/commands/mine.md
+echo '.claude/commands/mine.md' >>"$(src)/.chezmoiignore"
+sync >/dev/null
+check "a file taken out of the sync stays on disk and leaves the remote" \
+  '[ -f .claude/commands/mine.md ] && ! git --git-dir="$SB/remote.git" ls-tree -r --name-only main | grep -q mine.md'
 
 # Conflict: both machines edit the same file before syncing, A also changes
 # files B never touched, and B's conflicting commit holds an edit of its own.

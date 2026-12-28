@@ -50,6 +50,9 @@ for (const skillName of readdirSync('skills')) {
     report(file, 3, 'description missing from frontmatter');
   } else if ([...fields.description].length > 300) {
     report(file, 3, `description is ${[...fields.description].length} characters, maximum 300`);
+  } else if (/:\s/.test(fields.description)) {
+    // Claude Code tolerates it, a strict YAML parser rejects the whole block.
+    report(file, 3, 'description holds a colon followed by a space, invalid in an unquoted YAML value');
   }
 }
 
@@ -150,10 +153,10 @@ for (const entry of marketplace.plugins ?? []) {
   }
 }
 
-// 7. The project allow-list in project_file() is repeated in the README,
-// SKILL.md, and references/projects.md, and the PROJECT_SPECS pathspec in
-// front of it (copied in the setup of SKILL.md) must cover it: a file added
-// in one place only is undocumented, or never found.
+// 7. The project allow-list in project_file() is repeated in the README and
+// SKILL.md, and the PROJECT_SPECS pathspec in front of it (copied in
+// references/setup.md) must cover it: a file added in one place only is
+// undocumented, or never found.
 const sync = read('hooks/sync.sh');
 const allowed = [];
 const body = sync.match(/^project_file\(\) \{\n([\s\S]*?)\n\}/m)?.[1] ?? '';
@@ -169,14 +172,14 @@ for (const p of allowed) {
   if (!covered) report('hooks/sync.sh', null, `PROJECT_SPECS does not cover ${p} from project_file()`);
 }
 const skillFile = path.join('skills', 'syncing-dotfiles', 'SKILL.md');
-const setupSpecs = specsOf(read(skillFile));
+const setupFile = path.join('skills', 'syncing-dotfiles', 'references', 'setup.md');
+const setupSpecs = specsOf(read(setupFile));
 if ([...setupSpecs].sort().join() !== [...specs].sort().join()) {
-  report(skillFile, null, 'the setup pathspec differs from PROJECT_SPECS in hooks/sync.sh');
+  report(setupFile, null, 'the setup pathspec differs from PROJECT_SPECS in hooks/sync.sh');
 }
 const docLines = [
   ['README.md', /^\| Projects \|.*$/m],
   [skillFile, /^\| Projects \|.*$/m],
-  [path.join('skills', 'syncing-dotfiles', 'references', 'projects.md'), /^At any depth.*$/m],
 ];
 for (const [file, pattern] of docLines) {
   const line = read(file).match(pattern)?.[0];

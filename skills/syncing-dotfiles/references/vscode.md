@@ -1,6 +1,6 @@
 # VS Code: the user folder
 
-The hook syncs `settings.json`, `keybindings.json`, and every file under `snippets/` from the VS Code user folder, which differs by OS:
+The folder differs by OS:
 
 - Windows: `%APPDATA%\Code\User`;
 - macOS: `~/Library/Application Support/Code/User`;

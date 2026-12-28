@@ -11,10 +11,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 - The sync at the end of a session now completes, in a background process. Claude Code used to cut it short after 1.5 seconds, and the lock it left could make the next session skip its own sync.
 - A session that starts while the previous one is still syncing waits for it, up to ten seconds, and shows what that sync had to say.
 - A file edited while a sync runs is no longer overwritten. The pulled changes wait for the next sync.
+- The skill's steps to keep a synced file local ran in an order chezmoi refuses: the file was ignored first, then could no longer be forgotten, and stayed in the repo. It is now forgotten first.
+- The skill's description was not valid YAML for a strict parser.
 
 ### Added
 
 - When a sync at session start brings files, Claude Code reloads its skills, so a skill added on another machine can be used right away.
+- The skill covers the post-quantum age keys that chezmoi 2.75 generates: with such a key, every machine needs 2.75 or later. Existing keys keep working.
+
+### Changed
+
+- `SKILL.md` is less than a third of its former length. The setup, conflict, and troubleshooting procedures moved to `references/`, and general Git and SSH advice was cut.
 
 ## [1.4.2] - 2026-12-08
 
